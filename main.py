@@ -35,6 +35,9 @@ OUTPUT_PATH = os.path.join(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"), "ent
 # figures and dates. Criterion 4: the assumptions / events that would
 # prove the call wrong.
 CALL_RE = re.compile(r"Christmas Day call: \$[\d,]+, range \$[\d,]+-\$[\d,]+, confidence \d+%\.?$")
+CALL_PARTS_RE = re.compile(
+    r"Christmas Day call: \$([\d,]+), range \$([\d,]+)-\$([\d,]+), confidence (\d+)%"
+)
 DATE_RE = re.compile(r"\b\d{1,2} Dec\b")
 FIGURE_RE = re.compile(r"\$[\d,]+|\d+(?:\.\d+)?%")
 
@@ -45,7 +48,9 @@ def validate(text: str) -> str:
     Each failure exits loudly instead of writing a bad entry: the gate
     refuses over-long or blank text, and the judge discards any text
     without a concrete Christmas Day call, a range, a confidence, dated
-    figures, or named falsifiers.
+    figures, or named falsifiers. It also refuses a call that falls
+    outside its own stated range, or a confidence that is not a real
+    probability — a forecast that contradicts itself on its face.
     """
     if not text or not text.strip():
         raise ValueError("entry text is empty or only whitespace")
@@ -67,6 +72,24 @@ def validate(text: str) -> str:
             "entry text must end with a Christmas Day call: "
             "'Christmas Day call: $X, range $A-$B, confidence N%.'"
         )
+    # The call must sit inside its own range, and the confidence must be a
+    # real probability: the format regex above would still pass a call of
+    # $60,000 inside a $46,000-$56,000 range, or a confidence of 0% or 150%,
+    # and either would make the forecast incoherent on its face.
+    parts = CALL_PARTS_RE.search(text)
+    if parts is None:  # unreachable once CALL_RE passed; kept as a guard
+        raise ValueError("could not parse the Christmas Day call line")
+    call = int(parts.group(1).replace(",", ""))
+    low = int(parts.group(2).replace(",", ""))
+    high = int(parts.group(3).replace(",", ""))
+    confidence = int(parts.group(4))
+    if not low < call < high:
+        raise ValueError(
+            f"Christmas Day call ${call:,} must sit inside its own range "
+            f"${low:,}-${high:,}"
+        )
+    if not 1 <= confidence <= 99:
+        raise ValueError(f"confidence {confidence}% must be between 1% and 99%")
     if len(DATE_RE.findall(text)) < 3:
         raise ValueError("entry text needs at least 3 dated figures (e.g. '3 Dec')")
     if len(FIGURE_RE.findall(text)) < 5:
